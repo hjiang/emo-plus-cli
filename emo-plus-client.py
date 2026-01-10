@@ -25,12 +25,11 @@ DATA_CHAR_UUID = "0000fff2-0000-1000-8000-00805f9b34fb"
 @dataclass
 class AirQuality:
     """Parsed air quality readings from the sensor."""
-    pm1_0: int  # PM1.0 in µg/m³
-    pm2_5: int  # PM2.5 in µg/m³
-    pm10: int   # PM10 in µg/m³
+    pm2_5: float        # PM2.5 density in µg/m³
+    particle_count: float  # 0.3µm particle count per 0.1L
 
     def __str__(self):
-        return f"PM1.0: {self.pm1_0} µg/m³ | PM2.5: {self.pm2_5} µg/m³ | PM10: {self.pm10} µg/m³"
+        return f"PM2.5: {self.pm2_5:.1f} µg/m³ | Particles (≥0.3µm): {self.particle_count:.0f}/0.1L"
 
 
 async def find_device(timeout=10.0):
@@ -51,21 +50,22 @@ def parse_air_quality(data: bytes) -> AirQuality | None:
     """
     Parse air quality data from the sensor.
 
-    The data format appears to be 16-bit big-endian values:
-    - Bytes 0-1: PM1.0
-    - Bytes 2-3: PM2.5
-    - Bytes 4-5: PM10
-    (Bytes 6-17 may be additional readings or historical data)
+    Based on the reference implementation from AirburgEmoPlus:
+    - Bytes 10-11: PM2.5 raw value (big-endian), multiply by 1.265
+    - Bytes 12-13: Particle count raw value (little-endian), multiply by 2.56
     """
-    if len(data) < 6:
+    if len(data) < 14:
         return None
 
-    # Parse as 16-bit big-endian values
-    pm1_0 = int.from_bytes(data[0:2], 'big')
-    pm2_5 = int.from_bytes(data[2:4], 'big')
-    pm10 = int.from_bytes(data[4:6], 'big')
+    # PM2.5 density: bytes 10-11 as big-endian, with correction factor
+    raw_density = int.from_bytes(data[10:12], 'big')
+    pm2_5 = raw_density * 1.265
 
-    return AirQuality(pm1_0=pm1_0, pm2_5=pm2_5, pm10=pm10)
+    # Particle count (≥0.3µm per 0.1L): bytes 12-13 as little-endian
+    raw_count = int.from_bytes(data[12:14], 'little')
+    particle_count = max(0, raw_count * 2.56)
+
+    return AirQuality(pm2_5=pm2_5, particle_count=particle_count)
 
 
 async def read_once(raw=False):
